@@ -1,0 +1,69 @@
+#!perl
+#@
+use 5.020;
+use JSON::Tiny;
+
+our $VERSION = '0.01';
+
+=head1 NAME
+
+git-stage-lines - non-interactively stage lines from git diff
+
+=head1 USAGE
+
+Show changed lines with line numbers:
+
+    git stage-lines diff src/app.ts
+
+Stage line 42 from one file:
+
+    git stage-lines my/file.txt 42
+
+Stage ranges:
+
+    git stage-lines my/file.txt 12-34,37,42-49
+
+Use shorthand syntax from `git stage-lines diff` output:
+
+    git stage-lines my/file.txt:12-34,37
+
+Review what was staged:
+
+    git diff --cached
+
+Commit
+
+    git commit -m "Good description here"
+
+=head1 OPTIONS
+
+=cut
+
+use Getopt::Long;
+use Pod::Usage;
+
+GetOptions(
+    'version' => \my $version,
+    'help' => \my $help,
+
+    'json' => \my $output_json,
+) or pod2usage(2);
+pod2usage(1) if $help;
+
+my( @linespecs ) = @ARGV;
+my $command = 'apply';
+
+if( @linespecs and $linespecs[0] eq 'diff' ) {
+    $command = shift @linespecs;
+}
+
+if( $command ne 'diff' ) {
+    unshift
+
+sub handle_diff( $file ) {
+    # read the git diff from plumbing
+    # output it as +$line / -$line
+}
+
+sub handle_apply( $file ) {
+}
