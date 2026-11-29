@@ -203,12 +203,16 @@ sub as_patch( $file, @lines ) {
         my $deleted = $hunk->{del}->@*;
         my $added = $hunk->{add}->@*;
 
+        if( !$hunk->{start_old} && ! $hunk->{del}->@* ) {
+            $hunk->{start_old} = $hunk->{start_new} -1 - $new_adj; # ???
+        }
+
         my $line = sprintf '@@ -%d', $hunk->{start_old};
         if( $deleted != 1 ) {
             $line .= sprintf ',%d', $deleted;
         }
 
-        $line .= sprintf ' +%d', ($hunk->{start_new}//$hunk->{start_old}) + $new_adj;
+        $line .= sprintf ' +%d', ($hunk->{start_new}//$hunk->{start_old});
         if( $added != 1 ) {
             $line .= sprintf ',%d', $added;
         }

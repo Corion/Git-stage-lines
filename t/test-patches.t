@@ -226,6 +226,26 @@ diff --git a/first-hunk b/first-hunk
 +use JSON::Tiny 'encode_json';
 PATCH
     },
+    { name => 'add-two-hunks',
+      selections => ["5","9"],
+      lines => <<'EOL',
++:3:Line2.a
++:4:Line2.b
++:5:Line2.c
++:8:Line4.a
++:9:Line4.b
++:10:Line4.c
+EOL
+        expected => <<'PATCH'
+diff --git a/add-two-hunks b/add-two-hunks
+--- a/add-two-hunks
++++ b/add-two-hunks
+@@ -2,0 +3 @@
++Line2.c
+@@ -4,0 +6 @@
++Line4.b
+PATCH
+    },
 );
 
 require './script/git-stage-lines';
