@@ -61,7 +61,7 @@ if( @linespecs and $linespecs[0] eq 'diff' ) {
 }
 
 sub as_diff( $file ) {
-    # returns array of ["+",$line,$new_value] and ["-",$line,$old_value]
+    # returns array of ["+",$line,$old_pos,$new_pos,$no_newline]
     open my $diff, '-|', 'git', 'diff-files','--no-ext-diff','--no-color','--unified=0','--', $file
         or die $!;
     binmode $diff, ':raw';
@@ -70,25 +70,30 @@ sub as_diff( $file ) {
     my @lines;
 
     my $cur_line_add;
-    my $cur_line_del;
+    my $next_old; # index line before which the next change sits
     for my $line (@patch) {
         if( $line =~ /^\@\@ -(?<deleted_start>\d+)(?:,(?<deleted_count>\d+))? \+(?<added_start>\d+)(?:,(?<added_count>\d+))? \@\@/ ) {
-            $cur_line_del = $+{deleted_start};
             $cur_line_add = $+{added_start};
+            my $deleted_count = $+{deleted_count} // 1;
+            $next_old = $+{deleted_start} + ($deleted_count == 0 ? 1 : 0);
 
         } elsif( $line =~ /^(?:---|\+\+\+) / ) {
             # this should be our filename, but we ignore it
-            $cur_line_add = 0;
-            $cur_line_del = 0;
+            $cur_line_add = undef;
+            $next_old = undef;
 
         } elsif( $line =~ /^(diff|index) / ) {
             # ignore this line
 
+        } elsif( $line =~ /^\\ No newline at end of file/ ) {
+            $lines[-1]->[4] = 1 if @lines;
+
         } elsif( $line =~ /^\-(.*)$/ ) {
-            push @lines, ['-',$cur_line_del++,$1];
+            push @lines, ['-',$next_old,$next_old,$1];
+            $next_old++;
 
         } elsif( $line =~ /^\+(.*)$/ ) {
-            push @lines, ['+',$cur_line_add++,$1];
+            push @lines, ['+',$cur_line_add++,$next_old,$1];
 
         } else {
             warn "Unhandled line '$line'";
@@ -130,10 +135,10 @@ sub handle_diff( $file ) {
     my @diff = as_diff( $file );
 
     if( $output_json ) {
-        say encode_json({ file => $file, lines => \@diff });
+        say encode_json({ file => $file, lines => [ map { [ $_->[0], $_->[1], $_->[3] ] } @diff ] });
     } else {
         for my $item( @diff ) {
-            say sprintf "%s:%d:%s", $item->[0], $item->[1], $item->[2];
+            say sprintf "%s:%d:%s", $item->[0], $item->[1], $item->[3];
         };
     }
 }
@@ -145,80 +150,48 @@ sub as_patch( $file, @lines ) {
     push @res, sprintf '--- a/%s', $file;
     push @res, sprintf '+++ b/%s', $file;
 
-    # Coalesce @lines here so we get nicer patches
-    my @unified = sort { $a->[1] <=> $b->[1] } grep { $_->[0] eq '-' } @lines;
-    my @insert  = sort { $a->[1] <=> $b->[1] } grep { $_->[0] eq '+' } @lines;
-
-    my $last_insert = 0;
-    while(@insert) {
-        my $item = shift @insert;
-        while (     $last_insert < @unified
-                and $unified[ $last_insert ]->[1] < $item->[1]
-                and (
-                         ( $last_insert == 0 and @unified > 1 and $unified[ 1 ]->[1]    == $unified[ 0 ]->[1]+1)
-                     or (                       @unified > 1 and $unified[ $last_insert ]->[1] == $unified[ $last_insert-1 ]->[0]+1)
-                     or (  $unified[ $last_insert ]->[1] == $unified[ $last_insert-1 ]->[0] and $item->[0] eq '+')
-                    )
-               ) {
-            $last_insert++
-        }
-        splice( @unified, $last_insert++, 0, $item );
-    }
-
-    my $fresh_hunk = sub( $item ) {
-        return {
-            start_new => ($item->[0] eq '+' ? $item->[1] : undef),
-            start_old => ($item->[0] eq '-' ? $item->[1] : undef),
-            del       => [],
-            add       => [],
-        };
-    };
+    # A hunk covers changes at consecutive index positions; with zero
+    # context, git starts a new hunk with every unchanged line
     my @hunks;
     my $hunk;
-    for my $idx (0..$#unified) {
-        if( $idx > 0 and @unified > 1 and $unified[$idx]->[1] - $unified[$idx-1]->[1] > 1 ) {
-            if( $hunk ) {
-                push @hunks, $hunk;
-            }
-            $hunk = $fresh_hunk->($unified[$idx]);
-        };
-        $hunk //= $fresh_hunk->( $unified[$idx]);
-        if( $unified[$idx]->[0] eq '+' ) {
-            push $hunk->{add}->@*, [$unified[$idx]->[0], $unified[$idx]->[2]];
-            $hunk->{start_new} //= $unified[$idx]->[1];
-        } elsif( $unified[$idx]->[0] eq '-' ) {
-            push $hunk->{del}->@*, [$unified[$idx]->[0], $unified[$idx]->[2]];
-            $hunk->{start_old} //= $unified[$idx]->[1];
-        };
+    my $ends_before; # index line before which the previous change ends
+    for my $item (@lines) {
+        if( ! defined $ends_before or $item->[2] != $ends_before ) {
+            push @hunks, $hunk if $hunk;
+            $hunk = { start => $item->[2], del => [], add => [] };
+        }
+        if( $item->[0] eq '-' ) {
+            push $hunk->{del}->@*, $item;
+            $ends_before = $item->[2] + 1;
+        } else {
+            push $hunk->{add}->@*, $item;
+            $ends_before = $item->[2];
+        }
     }
     push @hunks, $hunk if $hunk;
 
-    my $new_adj = 0;
+    my $delta = 0; # lines added minus lines deleted by earlier hunks
     for my $hunk (@hunks) {
         my $deleted = $hunk->{del}->@*;
         my $added = $hunk->{add}->@*;
 
-        if( !$hunk->{start_old} && ! $hunk->{del}->@* ) {
-            $hunk->{start_old} = $hunk->{start_new} -1 - $new_adj; # ???
-        }
+        # for an empty side, git names the line after which the change sits
+        my $old_start = $deleted ? $hunk->{start} : $hunk->{start} - 1;
+        my $new_start = $added ? $hunk->{start} + $delta : $hunk->{start} - 1 + $delta;
 
-        my $line = sprintf '@@ -%d', $hunk->{start_old};
-        if( $deleted != 1 ) {
-            $line .= sprintf ',%d', $deleted;
-        }
-
-        $line .= sprintf ' +%d', ($hunk->{start_new}//$hunk->{start_old});
-        if( $added != 1 ) {
-            $line .= sprintf ',%d', $added;
-        }
+        my $line = sprintf '@@ -%d', $old_start;
+        $line .= sprintf ',%d', $deleted if $deleted != 1;
+        $line .= sprintf ' +%d', $new_start;
+        $line .= sprintf ',%d', $added if $added != 1;
         $line .= ' @@';
         push @res, $line;
 
         for my $item ($hunk->{del}->@*, $hunk->{add}->@*) {
-            push @res, sprintf '%s%s', $item->[0], $item->[1];
+            push @res, sprintf '%s%s', $item->[0], $item->[3];
+            push @res, '\\ No newline at end of file' if $item->[4];
         }
 
-        $new_adj += $added - $deleted;
+        $delta += $added - $deleted;
     }
 
     return @res
@@ -245,46 +218,7 @@ sub as_staged( $file, $diff, @specs ) {
         @stage{ @ranges } = ((1) x @ranges);
     }
 
-    my @stage;
-
-    my @del_skip = map { $_->[1] } grep { $_->[0] eq '-' and ! $stage{ $_->[0].$_->[1] } } $diff->@*;
-    my @add_skip = map { $_->[1] } grep { $_->[0] eq '+' and ! $stage{ $_->[0].$_->[1] } } $diff->@*;
-
-    my $prev_item;
-    my $hunk_start;
-    for my $item( $diff->@* ) {
-        # we need to adjust the line numbers:
-        # For deleted lines, we need to adjust the line number
-        # by the number of lines before it in the diff that were not selected
-        # for insertion.
-        # For the added lines, we need to adjust the line number by
-        # the number of lines before it in the diff that were not selected for
-        # deletion
-        my $del_skip = grep { $_ <= $item->[1] } @del_skip;
-        my $add_skip = grep { $_ <= $item->[1] } @add_skip;
-        my $spec = $item->[0] . $item->[1];
-        if( $stage{ "$spec" }) {
-            if( $prev_item and $prev_item->[0] eq $prev_item->[1] and $prev_item->[1] == $item->[1]-1 ) {
-                push @stage, [$item->[0], $prev_item->[1]+1, $item->[2]];
-            } else {
-                if( $item->[0] eq '+' ) {
-                    push @stage, [$item->[0], $item->[1]-$add_skip+$del_skip, $item->[2]];
-                } else {
-                    push @stage, [$item->[0], $item->[1], $item->[2]];
-                }
-            }
-            $prev_item = $item;
-            #say join ":",
-            #    $del_skip,
-            #    $add_skip,
-            #    $item->[0],
-            #    $item->[1],
-            #    $item->[1]-$add_skip+$del_skip,
-            #    $stage[-1]->[1],
-            #    $item->[2]
-            #    ;
-        };
-    }
+    my @stage = grep { $stage{ $_->[0] . $_->[1] } } $diff->@*;
     return @stage
 }
 
@@ -295,7 +229,7 @@ sub handle_stage( $file, @specs ) {
     my $patch = join "", map { "$_\n" } as_patch( $file, @stage );
 
     if( $dry_run ) {
-        say $patch;
+        print $patch;
     } else {
 
         open my $git_check, '|-', git => 'apply','--check', '--cached', '--unidiff-zero', '-'
