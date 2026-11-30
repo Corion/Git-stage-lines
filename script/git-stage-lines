@@ -72,7 +72,7 @@ sub as_diff( $file ) {
     my $cur_line_add;
     my $cur_line_del;
     for my $line (@patch) {
-        if( $line =~ /^\@\@ -(?<deleted_start>\d+)(?:,(?<deleted_count>\d+))* \+(?<added_start>\d+)(?:,(?<added_count>\d+))? \@\@/ ) {
+        if( $line =~ /^\@\@ -(?<deleted_start>\d+)(?:,(?<deleted_count>\d+))? \+(?<added_start>\d+)(?:,(?<added_count>\d+))? \@\@/ ) {
             $cur_line_del = $+{deleted_start};
             $cur_line_add = $+{added_start};
 
