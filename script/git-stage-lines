@@ -95,11 +95,6 @@ sub as_diff( $file ) {
         }
     }
 
-    ## Sort the diff by line number
-    #@lines = sort {  $a->[1] <=> $b->[1] # line number
-    #              || $b->[0] cmp $a->[0] # "-" before "+"
-    #              } @lines;
-
     return @lines
 }
 
