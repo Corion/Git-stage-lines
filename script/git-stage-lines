@@ -64,7 +64,7 @@ sub as_diff( $file ) {
     # returns array of ["+",$line,$new_value] and ["-",$line,$old_value]
     open my $diff, '-|', 'git', 'diff-files','--no-ext-diff','--no-color','--unified=0','--', $file
         or die $!;
-    binmode ':raw', $diff;
+    binmode $diff, ':raw';
     my @patch = <$diff>;
 
     my @lines;
