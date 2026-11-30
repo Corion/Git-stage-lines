@@ -58,6 +58,9 @@ my $command = 'stage';
 
 if( @linespecs and $linespecs[0] eq 'diff' ) {
     $command = shift @linespecs;
+    if( ! @linespecs) {
+        @linespecs = split /\n/, `git diff --name-only`;
+    }
 }
 
 sub as_diff( $file ) {
@@ -137,6 +140,7 @@ sub handle_diff( $file ) {
     if( $output_json ) {
         say encode_json({ file => $file, lines => [ map { [ $_->[0], $_->[1], $_->[3] ] } @diff ] });
     } else {
+        say $file;
         for my $item( @diff ) {
             say sprintf "%s:%d:%s", $item->[0], $item->[1], $item->[3];
         };
